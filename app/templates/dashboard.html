@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<section class="page-shell">
+  <div class="card dashboard-grid">
+    <div class="metric">
+      <span>Sales</span>
+      <strong>PKR 0.00</strong>
+    </div>
+    <div class="metric">
+      <span>Purchases</span>
+      <strong>PKR 0.00</strong>
+    </div>
+    <div class="metric">
+      <span>Expenses</span>
+      <strong>PKR 0.00</strong>
+    </div>
+    <div class="metric">
+      <span>Stock Alerts</span>
+      <strong>0</strong>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Project roadmap progress</h2>
+    <ul class="roadmap-list">
+      <li>Project setup: complete</li>
+      <li>Database models: complete</li>
+      <li>Authentication: basic scaffold ready</li>
+      <li>Business settings: next phase</li>
+      <li>Products & inventory: next phase</li>
+    </ul>
+  </div>
+</section>
+{% endblock %}
