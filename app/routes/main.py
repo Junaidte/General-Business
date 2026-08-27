@@ -5,9 +5,14 @@ from app import db
 from app.models import (
     Category,
     Customer,
+    Expense,
+    ExpenseCategory,
     Inventory,
+    Payment,
     Permission,
     Product,
+    Purchase,
+    PurchaseItem,
     Role,
     RolePermission,
     Sale,
@@ -31,6 +36,29 @@ def user_has_permission(permission_code):
     )
 
 
+def can_manage_finance():
+    return user_has_permission("manage_sales") or user_has_permission("manage_purchases")
+
+
+def get_business_totals(business):
+    sales_total = db.session.query(db.func.coalesce(db.func.sum(Sale.total), 0)).filter_by(business_id=business.id).scalar() or 0
+    purchases_total = db.session.query(db.func.coalesce(db.func.sum(Purchase.total), 0)).filter_by(business_id=business.id).scalar() or 0
+    expenses_total = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)).filter_by(business_id=business.id).scalar() or 0
+
+    inventory_items = Inventory.query.filter_by(business_id=business.id).all()
+    stock_alerts = 0
+    for inventory_item in inventory_items:
+        if inventory_item.product and inventory_item.product.min_stock is not None and inventory_item.quantity <= inventory_item.product.min_stock:
+            stock_alerts += 1
+
+    return {
+        "sales_total": float(sales_total),
+        "purchases_total": float(purchases_total),
+        "expenses_total": float(expenses_total),
+        "stock_alerts": stock_alerts,
+    }
+
+
 @main_bp.route("/")
 def index():
     return render_template("index.html")
@@ -40,7 +68,15 @@ def index():
 @login_required
 def dashboard():
     business = current_user.business
-    return render_template("dashboard.html", business=business)
+    metrics = get_business_totals(business)
+    return render_template(
+        "dashboard.html",
+        business=business,
+        sales_total=metrics["sales_total"],
+        purchases_total=metrics["purchases_total"],
+        expenses_total=metrics["expenses_total"],
+        stock_alerts=metrics["stock_alerts"],
+    )
 
 
 @main_bp.route("/settings", methods=["GET", "POST"])
@@ -339,6 +375,87 @@ def suppliers():
     return render_template("suppliers.html", suppliers=Supplier.query.filter_by(business_id=current_user.business_id).all())
 
 
+@main_bp.route("/purchases", methods=["GET", "POST"])
+@login_required
+def purchases():
+    if not user_has_permission("manage_purchases"):
+        flash("You do not have access to purchases.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    suppliers = Supplier.query.filter_by(business_id=business.id).all()
+    products = Product.query.filter_by(business_id=business.id).all()
+
+    if request.method == "POST":
+        supplier_id = request.form.get("supplier_id")
+        product_id = request.form.get("product_id")
+        quantity = float(request.form.get("quantity") or 0)
+        unit_price = float(request.form.get("unit_price") or 0)
+
+        if not supplier_id or not product_id or quantity <= 0:
+            flash("Supplier, product and quantity are required.", "danger")
+            return render_template("purchases.html", purchases=Purchase.query.filter_by(business_id=business.id).all(), suppliers=suppliers, products=products)
+
+        supplier = Supplier.query.filter_by(id=int(supplier_id), business_id=business.id).first_or_404()
+        product = Product.query.filter_by(id=int(product_id), business_id=business.id).first_or_404()
+
+        subtotal = quantity * unit_price
+        tax = subtotal * (product.tax_rate / 100 if product.tax_rate else 0)
+        total = subtotal + tax
+
+        purchase = Purchase(
+            business_id=business.id,
+            supplier_id=supplier.id,
+            purchase_no=f"PO-{business.id}-{Purchase.query.filter_by(business_id=business.id).count() + 1:04d}",
+            subtotal=subtotal,
+            discount=0,
+            tax=tax,
+            total=total,
+            paid=0,
+            due=total,
+            status="pending",
+            created_by=current_user.id,
+        )
+        db.session.add(purchase)
+        db.session.flush()
+
+        db.session.add(
+            PurchaseItem(
+                purchase_id=purchase.id,
+                product_id=product.id,
+                quantity=quantity,
+                unit_price=unit_price,
+                discount=0,
+                tax=tax,
+                line_total=total,
+            )
+        )
+
+        inventory = Inventory.query.filter_by(business_id=business.id, product_id=product.id).first()
+        if inventory is None:
+            inventory = Inventory(business_id=business.id, product_id=product.id, quantity=0)
+            db.session.add(inventory)
+        inventory.quantity += quantity
+
+        db.session.add(
+            StockMovement(
+                business_id=business.id,
+                product_id=product.id,
+                movement_type="stock_in",
+                quantity=quantity,
+                reference_type="purchase",
+                reference_id=purchase.id,
+                created_by=current_user.id,
+            )
+        )
+
+        db.session.commit()
+        flash("Purchase created successfully.", "success")
+        return redirect(url_for("main.purchases"))
+
+    return render_template("purchases.html", purchases=Purchase.query.filter_by(business_id=business.id).all(), suppliers=suppliers, products=products)
+
+
 @main_bp.route("/sales", methods=["GET", "POST"])
 @login_required
 def sales():
@@ -421,6 +538,115 @@ def sales():
         return redirect(url_for("main.sale_invoice", sale_id=sale.id))
 
     return render_template("sales.html", sales=Sale.query.filter_by(business_id=business.id).all(), customers=customers, products=products)
+
+
+@main_bp.route("/payments", methods=["GET", "POST"])
+@login_required
+def payments():
+    if not can_manage_finance():
+        flash("You do not have access to finance payments.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    customers = Customer.query.filter_by(business_id=business.id).all()
+    suppliers = Supplier.query.filter_by(business_id=business.id).all()
+    sales = Sale.query.filter_by(business_id=business.id).all()
+    purchases = Purchase.query.filter_by(business_id=business.id).all()
+
+    if request.method == "POST":
+        party_type = request.form.get("party_type", "customer")
+        party_id = request.form.get("party_id")
+        reference_type = request.form.get("reference_type", "sale")
+        reference_id = request.form.get("reference_id")
+        amount = float(request.form.get("amount") or 0)
+        method = request.form.get("method", "cash")
+
+        if not party_id or not amount or amount <= 0:
+            flash("Please provide a party and valid payment amount.", "danger")
+            return render_template("payments.html", customers=customers, suppliers=suppliers, sales=sales, purchases=purchases, payments=Payment.query.filter_by(business_id=business.id).order_by(Payment.paid_at.desc()).all())
+
+        payment = Payment(
+            business_id=business.id,
+            party_type=party_type,
+            party_id=int(party_id),
+            reference_type=reference_type,
+            reference_id=int(reference_id) if reference_id else None,
+            amount=amount,
+            method=method,
+            created_by=current_user.id,
+        )
+        db.session.add(payment)
+
+        if reference_type == "sale":
+            sale = Sale.query.filter_by(id=int(reference_id), business_id=business.id).first()
+            if sale:
+                sale.paid += amount
+                sale.due = max(0.0, sale.total - sale.paid)
+                sale.status = "paid" if sale.due == 0 else "partial"
+        elif reference_type == "purchase":
+            purchase = Purchase.query.filter_by(id=int(reference_id), business_id=business.id).first()
+            if purchase:
+                purchase.paid += amount
+                purchase.due = max(0.0, purchase.total - purchase.paid)
+                purchase.status = "paid" if purchase.due == 0 else "partial"
+
+        db.session.commit()
+        flash("Payment recorded successfully.", "success")
+        return redirect(url_for("main.payments"))
+
+    return render_template("payments.html", customers=customers, suppliers=suppliers, sales=sales, purchases=purchases, payments=Payment.query.filter_by(business_id=business.id).order_by(Payment.paid_at.desc()).all())
+
+
+@main_bp.route("/expenses", methods=["GET", "POST"])
+@login_required
+def expenses():
+    if not can_manage_finance():
+        flash("You do not have access to expenses.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    categories = ExpenseCategory.query.filter_by(business_id=business.id).order_by(ExpenseCategory.name).all()
+
+    if request.method == "POST":
+        category_name = request.form.get("category_name", "").strip()
+        description = request.form.get("description", "").strip()
+        amount = float(request.form.get("amount") or 0)
+        method = request.form.get("method", "cash")
+
+        if not description or amount <= 0:
+            flash("Expense description and amount are required.", "danger")
+            return render_template("expenses.html", categories=categories, expenses=Expense.query.filter_by(business_id=business.id).order_by(Expense.expense_date.desc()).all())
+
+        category = None
+        category_id = request.form.get("category_id")
+        if category_id:
+            category = ExpenseCategory.query.filter_by(id=int(category_id), business_id=business.id).first()
+        if not category and category_name:
+            category = ExpenseCategory.query.filter_by(business_id=business.id, name=category_name).first()
+            if category is None:
+                category = ExpenseCategory(business_id=business.id, name=category_name)
+                db.session.add(category)
+                db.session.flush()
+
+        if category is None:
+            flash("Please choose or create an expense category.", "danger")
+            return render_template("expenses.html", categories=categories, expenses=Expense.query.filter_by(business_id=business.id).order_by(Expense.expense_date.desc()).all())
+
+        db.session.add(
+            Expense(
+                business_id=business.id,
+                category_id=category.id,
+                description=description,
+                amount=amount,
+                method=method,
+                created_by=current_user.id,
+            )
+        )
+        db.session.commit()
+        flash("Expense recorded successfully.", "success")
+        return redirect(url_for("main.expenses"))
+
+    return render_template("expenses.html", categories=categories, expenses=Expense.query.filter_by(business_id=business.id).order_by(Expense.expense_date.desc()).all())
 
 
 @main_bp.route("/sales/<int:sale_id>/invoice")

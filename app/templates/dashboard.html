@@ -12,19 +12,19 @@
   <div class="card dashboard-grid">
     <div class="metric">
       <span>Sales</span>
-      <strong>PKR 0.00</strong>
+      <strong>{{ business.currency }} {{ '%.2f'|format(sales_total) }}</strong>
     </div>
     <div class="metric">
       <span>Purchases</span>
-      <strong>PKR 0.00</strong>
+      <strong>{{ business.currency }} {{ '%.2f'|format(purchases_total) }}</strong>
     </div>
     <div class="metric">
       <span>Expenses</span>
-      <strong>PKR 0.00</strong>
+      <strong>{{ business.currency }} {{ '%.2f'|format(expenses_total) }}</strong>
     </div>
     <div class="metric">
       <span>Stock Alerts</span>
-      <strong>0</strong>
+      <strong>{{ stock_alerts }}</strong>
     </div>
   </div>
 
@@ -34,9 +34,11 @@
       <li>Project setup: complete</li>
       <li>Database models: complete</li>
       <li>Authentication: complete</li>
-      <li>Business settings: active</li>
-      <li>Roles & permissions: active</li>
-      <li>Products & inventory: next phase</li>
+      <li>Business settings: complete</li>
+      <li>Roles & permissions: complete</li>
+      <li>Products & inventory: complete</li>
+      <li>Sales & invoices: complete</li>
+      <li>Purchases, expenses & payments: current</li>
     </ul>
   </div>
 </section>
