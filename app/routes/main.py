@@ -51,10 +51,13 @@ def get_business_totals(business):
         if inventory_item.product and inventory_item.product.min_stock is not None and inventory_item.quantity <= inventory_item.product.min_stock:
             stock_alerts += 1
 
+    profit = float(sales_total) - float(purchases_total) - float(expenses_total)
+
     return {
         "sales_total": float(sales_total),
         "purchases_total": float(purchases_total),
         "expenses_total": float(expenses_total),
+        "profit": profit,
         "stock_alerts": stock_alerts,
     }
 
@@ -75,7 +78,37 @@ def dashboard():
         sales_total=metrics["sales_total"],
         purchases_total=metrics["purchases_total"],
         expenses_total=metrics["expenses_total"],
+        profit=metrics["profit"],
         stock_alerts=metrics["stock_alerts"],
+    )
+
+
+@main_bp.route("/reports")
+@login_required
+def reports():
+    if not user_has_permission("view_reports"):
+        flash("You do not have access to reports.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    metrics = get_business_totals(business)
+    sales = Sale.query.filter_by(business_id=business.id).order_by(Sale.sold_at.desc()).limit(10).all()
+    purchases = Purchase.query.filter_by(business_id=business.id).order_by(Purchase.purchased_at.desc()).limit(10).all()
+    expenses = Expense.query.filter_by(business_id=business.id).order_by(Expense.expense_date.desc()).limit(10).all()
+    low_stock = [
+        inventory_item
+        for inventory_item in Inventory.query.filter_by(business_id=business.id).all()
+        if inventory_item.product and inventory_item.product.min_stock is not None and inventory_item.quantity <= inventory_item.product.min_stock
+    ]
+
+    return render_template(
+        "reports.html",
+        business=business,
+        metrics=metrics,
+        sales=sales,
+        purchases=purchases,
+        expenses=expenses,
+        low_stock=low_stock,
     )
 
 
