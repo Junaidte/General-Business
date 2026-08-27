@@ -2,7 +2,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_bcrypt import Bcrypt
 from flask_login import login_required, login_user, logout_user
 
-from app import db
+from app import db, ensure_default_permissions
 from app.models import Business, Permission, Role, RolePermission, User
 
 bcrypt = Bcrypt()
@@ -43,6 +43,8 @@ def register():
             flash("This email is already registered.", "warning")
             return render_template("auth/register.html")
 
+        ensure_default_permissions()
+
         business = Business(name=business_name, business_type=business_type)
         db.session.add(business)
         db.session.flush()
@@ -51,13 +53,9 @@ def register():
         db.session.add(owner_role)
         db.session.flush()
 
-        permission = Permission.query.filter_by(code="manage_business").first()
-        if permission is None:
-            permission = Permission(code="manage_business", description="Manage business settings and users")
-            db.session.add(permission)
-            db.session.flush()
-
-        db.session.add(RolePermission(role_id=owner_role.id, permission_id=permission.id))
+        all_permissions = Permission.query.all()
+        for permission in all_permissions:
+            db.session.add(RolePermission(role_id=owner_role.id, permission_id=permission.id))
 
         user = User(
             business_id=business.id,

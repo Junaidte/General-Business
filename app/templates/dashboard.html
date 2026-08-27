@@ -4,6 +4,11 @@
 
 {% block content %}
 <section class="page-shell">
+  <div class="page-header">
+    <h1>Welcome, {{ current_user.name }}</h1>
+    <p>{{ business.name }} · {{ business.business_type }}</p>
+  </div>
+
   <div class="card dashboard-grid">
     <div class="metric">
       <span>Sales</span>
@@ -28,8 +33,9 @@
     <ul class="roadmap-list">
       <li>Project setup: complete</li>
       <li>Database models: complete</li>
-      <li>Authentication: basic scaffold ready</li>
-      <li>Business settings: next phase</li>
+      <li>Authentication: complete</li>
+      <li>Business settings: active</li>
+      <li>Roles & permissions: active</li>
       <li>Products & inventory: next phase</li>
     </ul>
   </div>
