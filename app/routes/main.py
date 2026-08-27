@@ -2,7 +2,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app import db
-from app.models import Permission, Role, RolePermission
+from app.models import Category, Inventory, Permission, Product, Role, RolePermission, StockMovement, Unit
 
 main_bp = Blueprint("main", __name__)
 
@@ -83,3 +83,174 @@ def roles():
         return redirect(url_for("main.roles"))
 
     return render_template("roles.html", permissions=permissions, roles=business_roles)
+
+
+@main_bp.route("/products", methods=["GET", "POST"])
+@login_required
+def products():
+    if not user_has_permission("manage_products"):
+        flash("You do not have access to products.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    categories = Category.query.filter_by(business_id=business.id).order_by(Category.name).all()
+    units = Unit.query.filter_by(business_id=business.id).order_by(Unit.name).all()
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        sku = request.form.get("sku", "").strip()
+        product_type = request.form.get("product_type", "product")
+        purchase_price = float(request.form.get("purchase_price") or 0)
+        sale_price = float(request.form.get("sale_price") or 0)
+        tax_rate = float(request.form.get("tax_rate") or 0)
+        min_stock = float(request.form.get("min_stock") or 0)
+        category_name = request.form.get("category_name", "").strip()
+        unit_name = request.form.get("unit_name", "").strip()
+
+        if not name or not sku:
+            flash("Product name and SKU are required.", "danger")
+            return render_template("products.html", products=business.products, categories=categories, units=units, selected=None)
+
+        category = None
+        if category_name:
+            category = Category.query.filter_by(business_id=business.id, name=category_name).first()
+            if category is None:
+                category = Category(business_id=business.id, name=category_name)
+                db.session.add(category)
+                db.session.flush()
+
+        category_id = request.form.get("category_id")
+        if category_id and category_id != "":
+            category = Category.query.filter_by(id=int(category_id), business_id=business.id).first()
+
+        unit = None
+        if unit_name:
+            unit = Unit.query.filter_by(business_id=business.id, name=unit_name).first()
+            if unit is None:
+                unit = Unit(business_id=business.id, name=unit_name)
+                db.session.add(unit)
+                db.session.flush()
+
+        unit_id = request.form.get("unit_id")
+        if unit_id and unit_id != "":
+            unit = Unit.query.filter_by(id=int(unit_id), business_id=business.id).first()
+
+        if Product.query.filter_by(business_id=business.id, sku=sku).first():
+            flash("A product with this SKU already exists in this business.", "warning")
+            return render_template("products.html", products=business.products, categories=categories, units=units, selected=None)
+
+        product = Product(
+            business_id=business.id,
+            category_id=category.id if category else None,
+            unit_id=unit.id if unit else None,
+            name=name,
+            sku=sku,
+            product_type=product_type,
+            purchase_price=purchase_price,
+            sale_price=sale_price,
+            tax_rate=tax_rate,
+            min_stock=min_stock,
+        )
+        db.session.add(product)
+        db.session.flush()
+
+        inventory = Inventory.query.filter_by(business_id=business.id, product_id=product.id).first()
+        if inventory is None:
+            db.session.add(Inventory(business_id=business.id, product_id=product.id, quantity=0))
+
+        db.session.commit()
+        flash("Product created successfully.", "success")
+        return redirect(url_for("main.products"))
+
+    return render_template("products.html", products=business.products, categories=categories, units=units, selected=None)
+
+
+@main_bp.route("/products/<int:product_id>/edit", methods=["GET", "POST"])
+@login_required
+def edit_product(product_id):
+    if not user_has_permission("manage_products"):
+        flash("You do not have access to products.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    product = Product.query.filter_by(id=product_id, business_id=current_user.business_id).first_or_404()
+    categories = Category.query.filter_by(business_id=current_user.business_id).order_by(Category.name).all()
+    units = Unit.query.filter_by(business_id=current_user.business_id).order_by(Unit.name).all()
+
+    if request.method == "POST":
+        product.name = request.form.get("name", product.name).strip() or product.name
+        product.sku = request.form.get("sku", product.sku).strip() or product.sku
+        product.product_type = request.form.get("product_type", product.product_type)
+        product.purchase_price = float(request.form.get("purchase_price") or product.purchase_price)
+        product.sale_price = float(request.form.get("sale_price") or product.sale_price)
+        product.tax_rate = float(request.form.get("tax_rate") or product.tax_rate)
+        product.min_stock = float(request.form.get("min_stock") or product.min_stock)
+
+        category_id = request.form.get("category_id")
+        if category_id:
+            product.category_id = int(category_id)
+        unit_id = request.form.get("unit_id")
+        if unit_id:
+            product.unit_id = int(unit_id)
+
+        db.session.commit()
+        flash("Product updated successfully.", "success")
+        return redirect(url_for("main.products"))
+
+    return render_template("products.html", products=current_user.business.products, categories=categories, units=units, selected=product)
+
+
+@main_bp.route("/inventory")
+@login_required
+def inventory():
+    if not user_has_permission("manage_inventory"):
+        flash("You do not have access to inventory.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    inventory_items = Inventory.query.filter_by(business_id=current_user.business_id).all()
+    movement_logs = StockMovement.query.filter_by(business_id=current_user.business_id).order_by(StockMovement.created_at.desc()).limit(20).all()
+    return render_template("inventory.html", inventory_items=inventory_items, movement_logs=movement_logs)
+
+
+@main_bp.route("/inventory/adjust", methods=["GET", "POST"])
+@login_required
+def adjust_inventory():
+    if not user_has_permission("manage_inventory"):
+        flash("You do not have access to inventory.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    products = Product.query.filter_by(business_id=current_user.business_id).all()
+
+    if request.method == "POST":
+        product_id = request.form.get("product_id")
+        quantity = float(request.form.get("quantity") or 0)
+        movement_type = request.form.get("movement_type", "adjustment")
+        reference_type = request.form.get("reference_type", "manual")
+        if not product_id or quantity <= 0:
+            flash("Please select a product and enter a positive quantity.", "danger")
+            return render_template("inventory_adjust.html", products=products)
+
+        product = Product.query.filter_by(id=int(product_id), business_id=current_user.business_id).first_or_404()
+        inventory = Inventory.query.filter_by(business_id=current_user.business_id, product_id=product.id).first()
+        if inventory is None:
+            inventory = Inventory(business_id=current_user.business_id, product_id=product.id, quantity=0)
+            db.session.add(inventory)
+        if movement_type == "stock_in":
+            inventory.quantity += quantity
+        else:
+            inventory.quantity -= quantity
+
+        stock_move = StockMovement(
+            business_id=current_user.business_id,
+            product_id=product.id,
+            movement_type=movement_type,
+            quantity=quantity if movement_type == "stock_in" else -quantity,
+            reference_type=reference_type,
+            reference_id=None,
+            created_by=current_user.id,
+        )
+        db.session.add(stock_move)
+        db.session.commit()
+        flash("Inventory updated successfully.", "success")
+        return redirect(url_for("main.inventory"))
+
+    return render_template("inventory_adjust.html", products=products)
