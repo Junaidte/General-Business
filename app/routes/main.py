@@ -2,7 +2,20 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app import db
-from app.models import Category, Inventory, Permission, Product, Role, RolePermission, StockMovement, Unit
+from app.models import (
+    Category,
+    Customer,
+    Inventory,
+    Permission,
+    Product,
+    Role,
+    RolePermission,
+    Sale,
+    SaleItem,
+    StockMovement,
+    Supplier,
+    Unit,
+)
 
 main_bp = Blueprint("main", __name__)
 
@@ -254,3 +267,164 @@ def adjust_inventory():
         return redirect(url_for("main.inventory"))
 
     return render_template("inventory_adjust.html", products=products)
+
+
+@main_bp.route("/customers", methods=["GET", "POST"])
+@login_required
+def customers():
+    if not user_has_permission("manage_sales"):
+        flash("You do not have access to customer records.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        address = request.form.get("address", "").strip()
+        opening_balance = float(request.form.get("opening_balance") or 0)
+
+        if not name:
+            flash("Customer name is required.", "danger")
+            return render_template("customers.html", customers=Customer.query.filter_by(business_id=current_user.business_id).all())
+
+        db.session.add(
+            Customer(
+                business_id=current_user.business_id,
+                name=name,
+                phone=phone,
+                email=email,
+                address=address,
+                opening_balance=opening_balance,
+            )
+        )
+        db.session.commit()
+        flash("Customer added successfully.", "success")
+        return redirect(url_for("main.customers"))
+
+    return render_template("customers.html", customers=Customer.query.filter_by(business_id=current_user.business_id).all())
+
+
+@main_bp.route("/suppliers", methods=["GET", "POST"])
+@login_required
+def suppliers():
+    if not user_has_permission("manage_sales"):
+        flash("You do not have access to supplier records.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        address = request.form.get("address", "").strip()
+        opening_balance = float(request.form.get("opening_balance") or 0)
+
+        if not name:
+            flash("Supplier name is required.", "danger")
+            return render_template("suppliers.html", suppliers=Supplier.query.filter_by(business_id=current_user.business_id).all())
+
+        db.session.add(
+            Supplier(
+                business_id=current_user.business_id,
+                name=name,
+                phone=phone,
+                email=email,
+                address=address,
+                opening_balance=opening_balance,
+            )
+        )
+        db.session.commit()
+        flash("Supplier added successfully.", "success")
+        return redirect(url_for("main.suppliers"))
+
+    return render_template("suppliers.html", suppliers=Supplier.query.filter_by(business_id=current_user.business_id).all())
+
+
+@main_bp.route("/sales", methods=["GET", "POST"])
+@login_required
+def sales():
+    if not user_has_permission("manage_sales"):
+        flash("You do not have access to sales.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    customers = Customer.query.filter_by(business_id=business.id).all()
+    products = Product.query.filter_by(business_id=business.id).all()
+
+    if request.method == "POST":
+        customer_id = request.form.get("customer_id")
+        product_id = request.form.get("product_id")
+        quantity = float(request.form.get("quantity") or 0)
+        unit_price = float(request.form.get("unit_price") or 0)
+
+        if not customer_id or not product_id or quantity <= 0:
+            flash("Customer, product and quantity are required.", "danger")
+            return render_template("sales.html", sales=Sale.query.filter_by(business_id=business.id).all(), customers=customers, products=products)
+
+        customer = Customer.query.filter_by(id=int(customer_id), business_id=business.id).first_or_404()
+        product = Product.query.filter_by(id=int(product_id), business_id=business.id).first_or_404()
+
+        if product.product_type != "service":
+            inventory = Inventory.query.filter_by(business_id=business.id, product_id=product.id).first()
+            if inventory is None or inventory.quantity < quantity:
+                flash("Insufficient stock for this product.", "danger")
+                return render_template("sales.html", sales=Sale.query.filter_by(business_id=business.id).all(), customers=customers, products=products)
+
+        subtotal = quantity * unit_price
+        tax = subtotal * (product.tax_rate / 100 if product.tax_rate else 0)
+        total = subtotal + tax
+
+        sale = Sale(
+            business_id=business.id,
+            customer_id=customer.id,
+            invoice_no=f"INV-{business.id}-{Sale.query.filter_by(business_id=business.id).count() + 1:04d}",
+            subtotal=subtotal,
+            discount=0,
+            tax=tax,
+            total=total,
+            paid=0,
+            due=total,
+            status="unpaid",
+            created_by=current_user.id,
+        )
+        db.session.add(sale)
+        db.session.flush()
+
+        sale_item = SaleItem(
+            sale_id=sale.id,
+            product_id=product.id,
+            description=product.name,
+            quantity=quantity,
+            unit_price=unit_price,
+            discount=0,
+            tax=tax,
+            line_total=total,
+        )
+        db.session.add(sale_item)
+
+        if product.product_type != "service":
+            inventory = Inventory.query.filter_by(business_id=business.id, product_id=product.id).first()
+            inventory.quantity -= quantity
+            db.session.add(
+                StockMovement(
+                    business_id=business.id,
+                    product_id=product.id,
+                    movement_type="stock_out",
+                    quantity=-quantity,
+                    reference_type="sale",
+                    reference_id=sale.id,
+                    created_by=current_user.id,
+                )
+            )
+
+        db.session.commit()
+        flash("Sale created successfully.", "success")
+        return redirect(url_for("main.sale_invoice", sale_id=sale.id))
+
+    return render_template("sales.html", sales=Sale.query.filter_by(business_id=business.id).all(), customers=customers, products=products)
+
+
+@main_bp.route("/sales/<int:sale_id>/invoice")
+@login_required
+def sale_invoice(sale_id):
+    sale = Sale.query.filter_by(id=sale_id, business_id=current_user.business_id).first_or_404()
+    return render_template("invoice.html", sale=sale)

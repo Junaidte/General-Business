@@ -331,10 +331,38 @@ body {
   margin-bottom: 1rem;
 }
 
+.invoice-card {
+  max-width: 900px;
+}
+
+.invoice-header,
+.invoice-contact,
+.invoice-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.invoice-summary {
+  margin-top: 1.5rem;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.invoice-summary div {
+  display: flex;
+  justify-content: space-between;
+  width: 260px;
+}
+
 @media (max-width: 768px) {
   .form-grid,
   .roles-layout,
-  .inventory-layout {
+  .inventory-layout,
+  .invoice-header,
+  .invoice-contact,
+  .invoice-summary {
     grid-template-columns: 1fr;
+    flex-direction: column;
   }
 }
