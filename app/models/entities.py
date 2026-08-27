@@ -26,6 +26,8 @@ class Business(db.Model):
     sales = db.relationship("Sale", back_populates="business", cascade="all, delete-orphan")
     purchases = db.relationship("Purchase", back_populates="business", cascade="all, delete-orphan")
     expenses = db.relationship("Expense", back_populates="business", cascade="all, delete-orphan")
+    ledger_entries = db.relationship("LedgerEntry", backref="business", cascade="all, delete-orphan")
+    employees = db.relationship("Employee", back_populates="business", cascade="all, delete-orphan")
     settings = db.relationship("Setting", back_populates="business", cascade="all, delete-orphan")
 
 
@@ -265,6 +267,84 @@ class PurchaseItem(db.Model):
     line_total = db.Column(db.Float, default=0.0)
 
     purchase = db.relationship("Purchase", back_populates="items")
+
+
+class LedgerEntry(db.Model):
+    __tablename__ = "ledger_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey("businesses.id"), nullable=False)
+    entry_type = db.Column(db.String(60), nullable=False)
+    reference_type = db.Column(db.String(60), nullable=True)
+    reference_id = db.Column(db.Integer, nullable=True)
+    account_type = db.Column(db.String(60), default="cash")
+    amount = db.Column(db.Float, default=0.0)
+    direction = db.Column(db.String(20), default="debit")
+    notes = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SaleReturn(db.Model):
+    __tablename__ = "sale_returns"
+
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey("businesses.id"), nullable=False)
+    sale_id = db.Column(db.Integer, db.ForeignKey("sales.id"), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
+    quantity = db.Column(db.Float, default=1.0)
+    unit_price = db.Column(db.Float, default=0.0)
+    reason = db.Column(db.String(255), default="customer_return")
+    total = db.Column(db.Float, default=0.0)
+    returned_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PurchaseReturn(db.Model):
+    __tablename__ = "purchase_returns"
+
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey("businesses.id"), nullable=False)
+    purchase_id = db.Column(db.Integer, db.ForeignKey("purchases.id"), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
+    quantity = db.Column(db.Float, default=1.0)
+    unit_price = db.Column(db.Float, default=0.0)
+    reason = db.Column(db.String(255), default="damaged_goods")
+    total = db.Column(db.Float, default=0.0)
+    returned_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class Employee(db.Model):
+    __tablename__ = "employees"
+
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey("businesses.id"), nullable=False)
+    name = db.Column(db.String(150), nullable=False)
+    role = db.Column(db.String(120), default="Staff")
+    phone = db.Column(db.String(50))
+    email = db.Column(db.String(120))
+    salary = db.Column(db.Float, default=0.0)
+    status = db.Column(db.String(20), default="active")
+    joined_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    business = db.relationship("Business", back_populates="employees")
+    payroll_entries = db.relationship("PayrollEntry", back_populates="employee", cascade="all, delete-orphan")
+
+
+class PayrollEntry(db.Model):
+    __tablename__ = "payroll_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey("businesses.id"), nullable=False)
+    employee_id = db.Column(db.Integer, db.ForeignKey("employees.id"), nullable=False)
+    payroll_month = db.Column(db.String(20), nullable=False)
+    payroll_year = db.Column(db.Integer, default=lambda: datetime.utcnow().year)
+    base_salary = db.Column(db.Float, default=0.0)
+    allowances = db.Column(db.Float, default=0.0)
+    deductions = db.Column(db.Float, default=0.0)
+    net_salary = db.Column(db.Float, default=0.0)
+    status = db.Column(db.String(20), default="pending")
+    paid_at = db.Column(db.DateTime, nullable=True)
+
+    employee = db.relationship("Employee", back_populates="payroll_entries")
 
 
 class ExpenseCategory(db.Model):

@@ -5,18 +5,23 @@ from app import db
 from app.models import (
     Category,
     Customer,
+    Employee,
     Expense,
     ExpenseCategory,
     Inventory,
+    LedgerEntry,
     Payment,
+    PayrollEntry,
     Permission,
     Product,
     Purchase,
     PurchaseItem,
+    PurchaseReturn,
     Role,
     RolePermission,
     Sale,
     SaleItem,
+    SaleReturn,
     StockMovement,
     Supplier,
     Unit,
@@ -110,6 +115,188 @@ def reports():
         expenses=expenses,
         low_stock=low_stock,
     )
+
+
+def add_ledger_entry(business_id, entry_type, amount, direction="debit", reference_type=None, reference_id=None, account_type="cash", notes=None):
+    if amount is None:
+        amount = 0
+    db.session.add(
+        LedgerEntry(
+            business_id=business_id,
+            entry_type=entry_type,
+            amount=float(amount),
+            direction=direction,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            account_type=account_type,
+            notes=notes,
+        )
+    )
+
+
+@main_bp.route("/ledger")
+@login_required
+def ledger():
+    if not user_has_permission("view_reports"):
+        flash("You do not have access to the ledger.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    entries = LedgerEntry.query.filter_by(business_id=current_user.business_id).order_by(LedgerEntry.created_at.desc()).all()
+    return render_template("ledger.html", entries=entries)
+
+
+@main_bp.route("/returns", methods=["GET", "POST"])
+@login_required
+def returns():
+    if not can_manage_finance():
+        flash("You do not have access to returns.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    business = current_user.business
+    sales = Sale.query.filter_by(business_id=business.id).all()
+    purchases = Purchase.query.filter_by(business_id=business.id).all()
+
+    if request.method == "POST":
+        return_type = request.form.get("return_type")
+        reference_id = request.form.get("reference_id")
+        product_id = request.form.get("product_id")
+        quantity = float(request.form.get("quantity") or 0)
+        reason = request.form.get("reason", "return").strip()
+
+        if not return_type or not reference_id or not product_id or quantity <= 0:
+            flash("Please provide a valid return record.", "danger")
+            return render_template("returns.html", sales=sales, purchases=purchases)
+
+        if return_type == "sale":
+            sale = Sale.query.filter_by(id=int(reference_id), business_id=business.id).first_or_404()
+            sale_item = SaleItem.query.filter_by(sale_id=sale.id, product_id=int(product_id)).first()
+            if sale_item is None:
+                flash("This sale does not include the selected product.", "danger")
+                return render_template("returns.html", sales=sales, purchases=purchases)
+            total = quantity * sale_item.unit_price
+            db.session.add(
+                SaleReturn(
+                    business_id=business.id,
+                    sale_id=sale.id,
+                    product_id=int(product_id),
+                    quantity=quantity,
+                    unit_price=sale_item.unit_price,
+                    reason=reason,
+                    total=total,
+                )
+            )
+            inventory = Inventory.query.filter_by(business_id=business.id, product_id=int(product_id)).first()
+            if inventory is not None:
+                inventory.quantity += quantity
+            sale.total = max(0.0, sale.total - total)
+            sale.due = max(0.0, sale.due - total)
+            add_ledger_entry(business.id, "sale_return", total, "debit", "sale", sale.id, "receivable", reason)
+        else:
+            purchase = Purchase.query.filter_by(id=int(reference_id), business_id=business.id).first_or_404()
+            purchase_item = PurchaseItem.query.filter_by(purchase_id=purchase.id, product_id=int(product_id)).first()
+            if purchase_item is None:
+                flash("This purchase does not include the selected product.", "danger")
+                return render_template("returns.html", sales=sales, purchases=purchases)
+            total = quantity * purchase_item.unit_price
+            db.session.add(
+                PurchaseReturn(
+                    business_id=business.id,
+                    purchase_id=purchase.id,
+                    product_id=int(product_id),
+                    quantity=quantity,
+                    unit_price=purchase_item.unit_price,
+                    reason=reason,
+                    total=total,
+                )
+            )
+            inventory = Inventory.query.filter_by(business_id=business.id, product_id=int(product_id)).first()
+            if inventory is not None:
+                inventory.quantity = max(0.0, inventory.quantity - quantity)
+            purchase.total = max(0.0, purchase.total - total)
+            purchase.due = max(0.0, purchase.due - total)
+            add_ledger_entry(business.id, "purchase_return", total, "credit", "purchase", purchase.id, "payable", reason)
+
+        db.session.commit()
+        flash("Return recorded successfully.", "success")
+        return redirect(url_for("main.returns"))
+
+    return render_template("returns.html", sales=sales, purchases=purchases)
+
+
+@main_bp.route("/employees", methods=["GET", "POST"])
+@login_required
+def employees():
+    if not user_has_permission("manage_users"):
+        flash("You do not have access to employee records.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        role = request.form.get("role", "Staff").strip() or "Staff"
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        salary = float(request.form.get("salary") or 0)
+
+        if not name:
+            flash("Employee name is required.", "danger")
+            return render_template("employees.html", employees=Employee.query.filter_by(business_id=current_user.business_id).all())
+
+        db.session.add(
+            Employee(
+                business_id=current_user.business_id,
+                name=name,
+                role=role,
+                phone=phone,
+                email=email,
+                salary=salary,
+            )
+        )
+        db.session.commit()
+        flash("Employee added successfully.", "success")
+        return redirect(url_for("main.employees"))
+
+    return render_template("employees.html", employees=Employee.query.filter_by(business_id=current_user.business_id).all())
+
+
+@main_bp.route("/payroll", methods=["GET", "POST"])
+@login_required
+def payroll():
+    if not user_has_permission("manage_users"):
+        flash("You do not have access to payroll.", "danger")
+        return redirect(url_for("main.dashboard"))
+
+    employees = Employee.query.filter_by(business_id=current_user.business_id).all()
+
+    if request.method == "POST":
+        employee_id = request.form.get("employee_id")
+        payroll_month = request.form.get("payroll_month", "").strip()
+        payroll_year = int(request.form.get("payroll_year") or 2026)
+        base_salary = float(request.form.get("base_salary") or 0)
+        allowances = float(request.form.get("allowances") or 0)
+        deductions = float(request.form.get("deductions") or 0)
+
+        if not employee_id or not payroll_month:
+            flash("Employee and month are required.", "danger")
+            return render_template("payroll.html", employees=employees, entries=PayrollEntry.query.filter_by(business_id=current_user.business_id).order_by(PayrollEntry.payroll_year.desc(), PayrollEntry.payroll_month.desc()).all())
+
+        net_salary = base_salary + allowances - deductions
+        entry = PayrollEntry(
+            business_id=current_user.business_id,
+            employee_id=int(employee_id),
+            payroll_month=payroll_month,
+            payroll_year=payroll_year,
+            base_salary=base_salary,
+            allowances=allowances,
+            deductions=deductions,
+            net_salary=net_salary,
+            status="paid" if net_salary > 0 else "pending",
+        )
+        db.session.add(entry)
+        db.session.commit()
+        flash("Payroll entry recorded successfully.", "success")
+        return redirect(url_for("main.payroll"))
+
+    return render_template("payroll.html", employees=employees, entries=PayrollEntry.query.filter_by(business_id=current_user.business_id).order_by(PayrollEntry.payroll_year.desc(), PayrollEntry.payroll_month.desc()).all())
 
 
 @main_bp.route("/settings", methods=["GET", "POST"])
@@ -482,6 +669,7 @@ def purchases():
             )
         )
 
+        add_ledger_entry(business.id, "purchase", total, "debit", "purchase", purchase.id, "payable", f"Purchase {purchase.purchase_no}")
         db.session.commit()
         flash("Purchase created successfully.", "success")
         return redirect(url_for("main.purchases"))
@@ -566,6 +754,7 @@ def sales():
                 )
             )
 
+        add_ledger_entry(business.id, "sale", total, "credit", "sale", sale.id, "receivable", f"Invoice {sale.invoice_no}")
         db.session.commit()
         flash("Sale created successfully.", "success")
         return redirect(url_for("main.sale_invoice", sale_id=sale.id))
@@ -609,6 +798,16 @@ def payments():
             created_by=current_user.id,
         )
         db.session.add(payment)
+        add_ledger_entry(
+            business.id,
+            "payment",
+            amount,
+            "credit" if party_type == "customer" else "debit",
+            reference_type,
+            int(reference_id) if reference_id else None,
+            "cash" if method == "cash" else "bank",
+            f"{party_type.title()} payment",
+        )
 
         if reference_type == "sale":
             sale = Sale.query.filter_by(id=int(reference_id), business_id=business.id).first()
@@ -665,16 +864,17 @@ def expenses():
             flash("Please choose or create an expense category.", "danger")
             return render_template("expenses.html", categories=categories, expenses=Expense.query.filter_by(business_id=business.id).order_by(Expense.expense_date.desc()).all())
 
-        db.session.add(
-            Expense(
-                business_id=business.id,
-                category_id=category.id,
-                description=description,
-                amount=amount,
-                method=method,
-                created_by=current_user.id,
-            )
+        expense = Expense(
+            business_id=business.id,
+            category_id=category.id,
+            description=description,
+            amount=amount,
+            method=method,
+            created_by=current_user.id,
         )
+        db.session.add(expense)
+        db.session.flush()
+        add_ledger_entry(business.id, "expense", amount, "debit", "expense", expense.id, method, description)
         db.session.commit()
         flash("Expense recorded successfully.", "success")
         return redirect(url_for("main.expenses"))
