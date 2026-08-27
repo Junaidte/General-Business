@@ -5,8 +5,8 @@ This is a Flask-based starter project for a multi-business ERP-style application
 ## Features included
 - Flask application factory setup
 - SQLAlchemy models for businesses, users, roles, permissions, products, inventory, sales, purchases, customers, suppliers, expenses, and payments
-- Login and registration blueprint skeleton
-- Dashboard and landing pages
+- Login and registration flow
+- Dashboard, reports, and stock monitoring
 - Multi-business architecture foundation
 
 ## Setup
@@ -20,7 +20,21 @@ This is a Flask-based starter project for a multi-business ERP-style application
 5. Run the app:
    - `python run.py`
 
+## Environment configuration
+
+The app reads `FLASK_ENV`, `SECRET_KEY`, `DATABASE_URL`, and `PORT` from the environment.
+
+Example development settings:
+- `FLASK_ENV=development`
+- `DATABASE_URL=sqlite:///business_management.db`
+
+Example production settings:
+- `FLASK_ENV=production`
+- `SECRET_KEY=your-long-random-secret`
+- `DATABASE_URL=postgresql://postgres:password@localhost:5432/business_management`
+- `PORT=5000`
+
 ## Notes
-- Git initialization is intentionally not performed in this starter.
-- PostgreSQL is not configured yet; SQLite is used by default for development.
-- This is the project foundation for the roadmap described in the business management software guide.
+- SQLite remains the default for local development.
+- PostgreSQL is supported through `psycopg2-binary` for production deployment.
+- The application is configured to respect environment-based debug mode and deployment settings.

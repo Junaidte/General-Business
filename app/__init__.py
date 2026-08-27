@@ -1,3 +1,5 @@
+import os
+
 from flask import Flask
 from flask_login import LoginManager
 from flask_migrate import Migrate
@@ -39,9 +41,12 @@ def ensure_default_permissions():
     db.session.commit()
 
 
-def create_app(config_name: str = "default"):
+def create_app(config_name: str = None):
+    if config_name is None:
+        config_name = os.getenv("FLASK_ENV", "default")
+
     flask_app = Flask(__name__)
-    flask_app.config.from_object(config[config_name])
+    flask_app.config.from_object(config.get(config_name, config["default"]))
 
     db.init_app(flask_app)
     migrate.init_app(flask_app, db)
